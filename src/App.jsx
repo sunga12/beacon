@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Plus, X, ChevronUp, ChevronDown, ArrowRight, Trash2,
   Inbox, Star, Compass, Circle, CheckCircle2, MoreHorizontal, Calendar,
-  RotateCcw, Archive,
+  RotateCcw, Archive, ChevronLeft, ChevronRight, CalendarDays, Flame, TrendingUp, Clock,
 } from "lucide-react";
 
 // ---- static config -------------------------------------------------------
@@ -13,6 +13,34 @@ const QUADS = [
   { id: "q3", eyebrow: "URGENT · NOT IMPORTANT",  verb: "Delegate", hint: "Necessary noise. Hand off or batch it.",             v: "--q3", tint: "--q3-tint" },
   { id: "q4", eyebrow: "NOT URGENT · NOT IMPT.",  verb: "Drop",     hint: "Probably not worth doing. Defer or delete.",         v: "--q4", tint: "--q4-tint" },
 ];
+
+// week planner: periods, not clock times. A slot is "done" when its task is done,
+// whatever the hour was. Ranges exist only to work out which slot is live now.
+// Night runs 19:00 → 03:00: past midnight you're still in tonight, not tomorrow.
+const PERIODS = [
+  { id: "early",     label: "Early morning", short: "Early",     from: 3,  to: 7,  optional: true },
+  { id: "morning",   label: "Morning",       short: "Morning",   from: 7,  to: 12 },
+  { id: "afternoon", label: "Afternoon",     short: "Afternoon", from: 12, to: 16 },
+  { id: "evening",   label: "Evening",       short: "Evening",   from: 16, to: 19 },
+  { id: "night",     label: "Night",         short: "Night",     from: 19, to: 27 },
+];
+const hh = (h) => String(h % 24).padStart(2, "0");
+const rangeLabel = (p) => `${hh(p.from)}–${hh(p.to)}`;
+
+// which slot is live right now (null if it falls in a hidden row)
+const liveSlot = () => {
+  const now = new Date();
+  const h = now.getHours() + now.getMinutes() / 60;
+  for (const p of PERIODS) {
+    if (p.to > 24) {
+      if (h >= p.from) return { period: p.id, dayOffset: 0 };
+      if (h < p.to - 24) return { period: p.id, dayOffset: -1 }; // still last night
+    } else if (h >= p.from && h < p.to) {
+      return { period: p.id, dayOffset: 0 };
+    }
+  }
+  return null;
+};
 
 const VISION_PALETTE = ["#1F9D6B", "#E0533B", "#7A5AF0", "#D98A1F", "#3B6FE0", "#D6457F", "#0E9AA8"];
 
@@ -33,25 +61,34 @@ const isoIn = (n) => {
   return `${d.getFullYear()}-${m}-${day}`;
 };
 const _now = Date.now();
+// ISO date for a weekday (0=Mon..6=Sun) within the current week — used by sample data
+const wkISO = (dow) => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + dow);
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+};
 const agoMs = (days) => _now - days * 86400000 - 36e5;
 
 const SEED_TASKS = [
-  { id: "t1",  title: "Finish investor deck",             quadrant: "q1", visionId: "v1", done: false, due: isoIn(2) },
-  { id: "t2",  title: "Reply to landlord about the lease", quadrant: "q1", visionId: "v4", done: false, due: isoIn(0) },
-  { id: "t3",  title: "Build a 3-month emergency fund",   quadrant: "q2", visionId: "v1", done: false, due: null },
-  { id: "t4",  title: "Lock in a 3×/week training plan",  quadrant: "q2", visionId: "v2", done: false, due: null },
-  { id: "t5",  title: "Publish the portfolio case study", quadrant: "q2", visionId: "v3", done: false, due: isoIn(10) },
+  { id: "t1",  title: "Finish investor deck",             quadrant: "q1", visionId: "v1", done: false, due: isoIn(2), slot: { date: wkISO(1), period: "morning" } },
+  { id: "t2",  title: "Reply to landlord about the lease", quadrant: "q1", visionId: "v4", done: false, due: isoIn(0), slot: { date: wkISO(1), period: "morning" } },
+  { id: "t3",  title: "Build a 3-month emergency fund",   quadrant: "q2", visionId: "v1", done: false, due: null, slot: { date: wkISO(2), period: "evening" } },
+  { id: "t4",  title: "Lock in a 3×/week training plan",  quadrant: "q2", visionId: "v2", done: false, due: null, slot: { date: wkISO(0), period: "morning" } },
+  { id: "t5",  title: "Publish the portfolio case study", quadrant: "q2", visionId: "v3", done: false, due: isoIn(10), slot: { date: wkISO(3), period: "afternoon" } },
   { id: "t6",  title: "Send the event RSVP",              quadrant: "q3", visionId: null, done: false, due: isoIn(1) },
   { id: "t7",  title: "Renew the domain name",            quadrant: "q3", visionId: "v3", done: false, due: isoIn(-2) },
   { id: "t8",  title: "Reorganise browser bookmarks",     quadrant: "q4", visionId: null, done: false, due: null },
   { id: "t9",  title: "Compare mechanical keyboards",     quadrant: "q4", visionId: null, done: false, due: null },
   { id: "t10", title: "Draft 2026 goals review",          quadrant: "inbox", visionId: "v1", done: false, due: null },
   { id: "t11", title: "Book a dentist appointment",       quadrant: "inbox", visionId: "v2", done: false, due: isoIn(5) },
-  { id: "t12", title: "Call mentor about my next move",   quadrant: "inbox", visionId: "v3", done: false, due: null },
+  { id: "t12", title: "Call mentor about my next move",   quadrant: "inbox", visionId: "v3", done: false, due: null, slot: { date: wkISO(4), period: "afternoon" } },
   { id: "c1", title: "Reviewed the monthly budget",      quadrant: "q2", visionId: "v1", done: true, due: null, completedAt: agoMs(0) },
-  { id: "c2", title: "Morning run, 5km",                 quadrant: "q2", visionId: "v2", done: true, due: null, completedAt: agoMs(0) },
+  { id: "c2", title: "Morning run, 5km",                 quadrant: "q2", visionId: "v2", done: true, due: null, completedAt: agoMs(0), slot: { date: wkISO(0), period: "early" } },
   { id: "c3", title: "Opened the business account",      quadrant: "q1", visionId: "v1", done: true, due: null, completedAt: agoMs(1) },
-  { id: "c4", title: "Finished the React course module", quadrant: "q2", visionId: "v3", done: true, due: null, completedAt: agoMs(1) },
+  { id: "c4", title: "Finished the React course module", quadrant: "q2", visionId: "v3", done: true, due: null, completedAt: agoMs(1), slot: { date: wkISO(0), period: "evening" } },
   { id: "c5", title: "Cleared the email backlog",        quadrant: "q3", visionId: null, done: true, due: null, completedAt: agoMs(1) },
   { id: "c6", title: "Planned a date night",             quadrant: "q2", visionId: "v4", done: true, due: null, completedAt: agoMs(2) },
   { id: "c7", title: "Read a leadership chapter",        quadrant: "q2", visionId: "v3", done: true, due: null, completedAt: agoMs(2) },
@@ -79,6 +116,34 @@ const byUrgency = (list) => [
   ...list.filter((t) => t.due).sort((a, b) => a.due.localeCompare(b.due)),
   ...list.filter((t) => !t.due),
 ];
+
+// --- week helpers (weeks run Monday → Sunday) ---
+const toISO = (d) => {
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+};
+const mondayOf = (date) => {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  const shift = (d.getDay() + 6) % 7; // Sun=0 → 6
+  d.setDate(d.getDate() - shift);
+  return d;
+};
+const weekDays = (monday) =>
+  Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(monday);
+    d.setDate(d.getDate() + i);
+    return { iso: toISO(d), dow: d.toLocaleDateString("en-GB", { weekday: "short" }), num: d.getDate(), isToday: toISO(d) === toISO(new Date()) };
+  });
+const weekLabel = (monday) => {
+  const end = new Date(monday);
+  end.setDate(end.getDate() + 6);
+  const sameMonth = monday.getMonth() === end.getMonth();
+  const a = monday.toLocaleDateString("en-GB", { day: "numeric", month: sameMonth ? undefined : "short" });
+  const b = end.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return `${a} – ${b}`;
+};
 
 const dayKey = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
 const dayLabel = (ts) => {
@@ -145,6 +210,19 @@ export default function Beacon() {
   const [loaded, setLoaded] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
+  // week planner
+  const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
+  const [showEarly, setShowEarly] = useState(false);
+  const [slotPicker, setSlotPicker] = useState(null);  // { date, period }
+  const [overSlot, setOverSlot] = useState(null);      // "date|period"
+  const [now, setNow] = useState(() => Date.now());
+
+  // keep the "live now" highlight accurate as time passes
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(id);
+  }, []);
+
   // load once on mount
   useEffect(() => {
     let alive = true;
@@ -153,6 +231,7 @@ export default function Beacon() {
       if (alive && data) {
         if (Array.isArray(data.tasks)) setTasks(data.tasks);
         if (Array.isArray(data.visions)) setVisions(data.visions);
+        if (typeof data.showEarly === "boolean") setShowEarly(data.showEarly);
       }
       if (alive) setLoaded(true);
     })();
@@ -162,9 +241,9 @@ export default function Beacon() {
   // save on change (debounced), once loaded
   useEffect(() => {
     if (!loaded) return;
-    const id = setTimeout(() => saveState({ tasks, visions }), 400);
+    const id = setTimeout(() => saveState({ tasks, visions, showEarly }), 400);
     return () => clearTimeout(id);
-  }, [tasks, visions, loaded]);
+  }, [tasks, visions, showEarly, loaded]);
 
   const resetAll = async () => {
     await clearState();
@@ -242,6 +321,17 @@ export default function Beacon() {
   const toggleDone = (id) =>
     setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, done: !t.done, completedAt: !t.done ? Date.now() : null } : t)));
   const removeTask = (id) => setTasks((ts) => ts.filter((t) => t.id !== id));
+  const SLOT_CAP = 3;
+  const scheduleTask = (id, date, period) => {
+    setTasks((ts) => {
+      const occupants = ts.filter((t) => t.slot && t.slot.date === date && t.slot.period === period && t.id !== id);
+      if (occupants.length >= SLOT_CAP) return ts;   // slot full
+      return ts.map((t) => (t.id === id ? { ...t, slot: { date, period } } : t));
+    });
+    setSlotPicker(null);
+    setOpenMenu(null);
+  };
+  const unschedule = (id) => setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, slot: null } : t)));
   const setVision = (id, visionId) => {
     setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, visionId } : t)));
     setOpenMenu(null);
@@ -319,6 +409,16 @@ export default function Beacon() {
               {task.title}
             </span>
           )}
+          {!isEditing && task.slot && (() => {
+            const d = new Date(task.slot.date + "T00:00:00");
+            const p = PERIODS.find((x) => x.id === task.slot.period);
+            return (
+              <span className="ld-slotchip" title={`Planned: ${p?.label}`}>
+                <CalendarDays size={10} />
+                {d.toLocaleDateString("en-GB", { weekday: "short" })} · {p?.short} {p ? rangeLabel(p) : ""}
+              </span>
+            );
+          })()}
           {!isEditing && task.due && (() => {
             const m = dueMeta(task.due);
             return (
@@ -353,6 +453,16 @@ export default function Beacon() {
                   .map((o) => (
                     <button key={o.id} className="ld-pop-i" onClick={() => moveTask(task.id, o.id)}>{o.label}</button>
                   ))}
+                <div className="ld-pop-sep" />
+                {task.slot ? (
+                  <button className="ld-pop-i" onClick={() => { unschedule(task.id); setOpenMenu(null); }}>
+                    <X size={13} /> Remove from week
+                  </button>
+                ) : (
+                  <button className="ld-pop-i" onClick={() => { setOpenMenu(null); setView("week"); }}>
+                    <CalendarDays size={13} /> Plan into week
+                  </button>
+                )}
               </>
             )}
             {openMenu.type === "vision" && (
@@ -393,6 +503,50 @@ export default function Beacon() {
     onDragLeave: (e) => { if (e.currentTarget === e.target) setOverZone(null); },
     onDrop: (e) => { e.preventDefault(); if (draggedId) moveTask(draggedId, zone); setOverZone(null); setDraggedId(null); },
   });
+
+  // --- week planner data ---
+  const days = weekDays(weekStart);
+  const periodRows = PERIODS.filter((p) => !p.optional || showEarly);
+  const weekISOs = days.map((d) => d.iso);
+  const tasksInSlot = (iso, period) => tasks.filter((t) => t.slot && t.slot.date === iso && t.slot.period === period);
+  const schedulable = tasks.filter((t) => !t.done && !t.slot);
+
+  // a slot counts once, and only when every task in it is done
+  const weekSlots = [];
+  for (const d of days) for (const p of periodRows) {
+    const items = tasksInSlot(d.iso, p.id);
+    if (items.length) weekSlots.push({ date: d.iso, done: items.every((t) => t.done) });
+  }
+  const slotsPlanned = weekSlots.length;  const slotsDone = weekSlots.filter((s) => s.done).length;
+  const rate = slotsPlanned ? slotsDone / slotsPlanned : 0;
+  const todayISO = toISO(new Date());
+  const isFutureWeek = weekISOs[0] > todayISO;
+
+  // the slot happening right now (night after midnight belongs to the previous day)
+  const live = (() => {
+    void now; // recompute on the minute tick
+    const s = liveSlot();
+    if (!s) return null;
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() + s.dayOffset);
+    return { date: toISO(d), period: s.period };
+  })();
+  const livePeriod = PERIODS.find((p) => p.id === live?.period) || null;
+  const liveTasks = live ? tasks.filter((t) => t.slot && t.slot.date === live.date && t.slot.period === live.period) : [];
+
+  // momentum: rewards finishing what you planned, not sheer volume
+  const momentum = (() => {
+    if (isFutureWeek) return { key: "ahead", label: "Planned ahead", note: `${slotsPlanned} slot${slotsPlanned === 1 ? "" : "s"} lined up for this week.`, tone: "neutral" };
+    if (slotsPlanned === 0) return { key: "empty", label: "Nothing planned", note: "Drop a task into a slot to start the week.", tone: "neutral" };
+    if (slotsDone === 0) return { key: "start", label: "Not started", note: "Pick one slot and start there — momentum builds from one.", tone: "low" };
+    if (slotsDone >= 20 || (slotsDone >= 12 && rate >= 0.85)) return { key: "fire", label: "On fire", note: "Outstanding week. You're really doing it.", tone: "peak" };
+    if (slotsDone >= 12 || (slotsDone >= 7 && rate >= 0.8)) return { key: "strong", label: "Strong week", note: "Real progress — keep this rhythm going.", tone: "high" };
+    if (rate >= 0.8) return { key: "precise", label: "Fully delivered", note: "A focused week, and you finished what you set. That counts.", tone: "high" };
+    if (slotsDone >= 5) return { key: "steady", label: "Steady", note: "Solid and consistent. Keep it up.", tone: "mid" };
+    if (rate < 0.4 && slotsPlanned >= 10) return { key: "over", label: "Over-planned", note: "More slots than the week could hold. Try planning fewer next week.", tone: "low" };
+    return { key: "building", label: "Finding your rhythm", note: "Early days this week — one more slot moves the needle.", tone: "low" };
+  })();
 
   const inboxTasks = tasks.filter((t) => t.quadrant === "inbox");
   const inboxCount = inboxTasks.filter((t) => !t.done).length;
@@ -515,7 +669,7 @@ export default function Beacon() {
               <span className="ld-mark ld-welcome-mark"><Compass size={22} /></span>
               <div className="ld-welcome-brand">Beacon</div>
               <h1 className="ld-welcome-title">Know what to do — and why.</h1>
-              <p className="ld-welcome-text">The to-do list that knows where you're headed. Sort your tasks according to their level of importance (what truly matters) & urgency, point each one at a bigger goal, and watch real progress build. Start by naming a vision you're working towards.</p>
+              <p className="ld-welcome-text">The to-do list that knows where you're headed. Sort your tasks by what's urgent against what truly matters, point each one at a bigger goal, and watch real progress build. Start by naming a vision you're working towards.</p>
               <div className="ld-welcome-row">
                 <input
                   className="ld-capture-in" autoFocus placeholder="e.g. Financial freedom"
@@ -532,6 +686,7 @@ export default function Beacon() {
           <div className="ld-topbar">
             <div className="ld-tabs">
               <button className={"ld-tab" + (view === "board" ? " on" : "")} onClick={() => setView("board")}>Board</button>
+              <button className={"ld-tab" + (view === "week" ? " on" : "")} onClick={() => setView("week")}>Week</button>
               <button className={"ld-tab" + (view === "archive" ? " on" : "")} onClick={() => setView("archive")}>
                 Archive{archivedCount > 0 && <span className="ld-tab-n">{archivedCount}</span>}
               </button>
@@ -544,7 +699,7 @@ export default function Beacon() {
             )}
           </div>
 
-          {view === "board" ? (
+          {view === "board" && (
             <>
               <header className="ld-beacon">
                 <div className="ld-beacon-l">
@@ -595,7 +750,154 @@ export default function Beacon() {
                 })}
               </section>
             </>
-          ) : (
+          )}
+
+          {view === "week" && (
+            <section className="ld-week">
+              <div className="ld-week-bar">
+                <div className="ld-week-nav">
+                  <button className="ld-wk-btn" aria-label="Previous week" onClick={() => setWeekStart((d) => { const n = new Date(d); n.setDate(n.getDate() - 7); return n; })}><ChevronLeft size={15} /></button>
+                  <span className="ld-week-label">{weekLabel(weekStart)}</span>
+                  <button className="ld-wk-btn" aria-label="Next week" onClick={() => setWeekStart((d) => { const n = new Date(d); n.setDate(n.getDate() + 7); return n; })}><ChevronRight size={15} /></button>
+                  <button className="ld-wk-today" onClick={() => setWeekStart(mondayOf(new Date()))}>This week</button>
+                </div>
+                <div className="ld-week-right">
+                  <span className="ld-week-score">
+                    {slotsDone}/{slotsPlanned} slots done
+                  </span>
+                  <button className={"ld-wk-toggle" + (showEarly ? " on" : "")} onClick={() => setShowEarly((s) => !s)}>
+                    {showEarly ? "Hide" : "Show"} early morning
+                  </button>
+                </div>
+              </div>
+
+              {live && !isFutureWeek && (
+                <div className="ld-livebar">
+                  <span className="ld-live-tag"><Clock size={12} /> RIGHT NOW</span>
+                  <span className="ld-live-period">{livePeriod?.label} · {rangeLabel(livePeriod)}</span>
+                  {liveTasks.length > 0 ? (
+                    <span className="ld-live-tasks">
+                      {liveTasks.map((t) => (
+                        <button key={t.id} className={"ld-live-task" + (t.done ? " is-done" : "")} onClick={() => toggleDone(t.id)}>
+                          {t.done ? <CheckCircle2 size={13} /> : <Circle size={13} />}
+                          <VisionDot color={visionById(t.visionId)?.color} size={8} />
+                          {t.title}
+                        </button>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="ld-live-empty">Nothing planned for this slot.</span>
+                  )}
+                </div>
+              )}
+
+              <div className={"ld-mo tone-" + momentum.tone}>
+                <span className="ld-mo-icon">
+                  {momentum.tone === "peak" ? <Flame size={16} />
+                    : momentum.tone === "high" ? <TrendingUp size={16} />
+                    : momentum.tone === "mid" ? <CheckCircle2 size={16} />
+                    : <Compass size={16} />}
+                </span>
+                <span className="ld-mo-text">
+                  <span className="ld-mo-label">{momentum.label}</span>
+                  <span className="ld-mo-note">{momentum.note}</span>
+                </span>
+                {slotsPlanned > 0 && !isFutureWeek && (
+                  <span className="ld-mo-meter" aria-label={`${Math.round(rate * 100)} per cent of planned slots completed`}>
+                    <span className="ld-mo-fill" style={{ width: `${Math.max(rate * 100, 2)}%` }} />
+                  </span>
+                )}
+              </div>
+
+              <div className="ld-grid-wrap">
+                <div className="ld-grid" style={{ gridTemplateRows: `auto repeat(${periodRows.length}, minmax(84px, 1fr))` }}>
+                  <div className="ld-gcell ld-gcorner" />
+                  {days.map((d) => (
+                    <div key={d.iso} className={"ld-gcell ld-ghead" + (d.isToday ? " is-today" : "")}>
+                      <span className="ld-ghead-dow">{d.dow}</span>
+                      <span className="ld-ghead-num">{d.num}</span>
+                    </div>
+                  ))}
+
+                  {periodRows.map((p) => (
+                    <React.Fragment key={p.id}>
+                      <div className={"ld-gcell ld-grow-label" + (live?.period === p.id ? " is-live" : "")}>
+                        <span className="ld-grow-name">{p.short}</span>
+                        <span className="ld-grow-time">{rangeLabel(p)}</span>
+                      </div>
+                      {days.map((d) => {
+                        const items = tasksInSlot(d.iso, p.id);
+                        const key = `${d.iso}|${p.id}`;
+                        const allDone = items.length > 0 && items.every((t) => t.done);
+                        const someDone = items.some((t) => t.done) && !allDone;
+                        const dim = items.length > 0 && activeVision && items.every((t) => t.visionId !== activeVision);
+                        const full = items.length >= SLOT_CAP;
+                        const isLive = live && live.date === d.iso && live.period === p.id;
+                        return (
+                          <div
+                            key={key}
+                            className={"ld-gcell ld-slot" + (d.isToday ? " is-today" : "") + (isLive ? " is-live" : "") + (items.length ? " has-task" : "") + (allDone ? " is-done" : "") + (someDone ? " is-part" : "") + (dim ? " is-dim" : "") + (overSlot === key ? " is-over" : "")}
+                            onDragOver={(e) => { if (draggedId && !full) { e.preventDefault(); setOverSlot(key); } }}
+                            onDragLeave={(e) => { if (e.currentTarget === e.target) setOverSlot(null); }}
+                            onDrop={(e) => { e.preventDefault(); if (draggedId) scheduleTask(draggedId, d.iso, p.id); setOverSlot(null); setDraggedId(null); }}
+                          >
+                            {isLive && <span className="ld-now-badge">NOW</span>}
+                            {items.length > 0 ? (
+                              <div className="ld-slot-stack">
+                                {items.map((t, i) => (
+                                  <div key={t.id} className={"ld-slot-task" + (i === 0 ? " is-anchor" : "") + (t.done ? " is-done" : "")}>
+                                    <button className="ld-slot-check" aria-label={t.done ? "Mark as not done" : "Mark as done"} onClick={() => toggleDone(t.id)}>
+                                      {t.done ? <CheckCircle2 size={i === 0 ? 15 : 13} /> : <Circle size={i === 0 ? 15 : 13} />}
+                                    </button>
+                                    <span className="ld-slot-body">
+                                      <VisionDot color={visionById(t.visionId)?.color} size={7} />
+                                      <span className="ld-slot-title">{t.title}</span>
+                                    </span>
+                                    <button className="ld-slot-x" aria-label="Remove from this slot" onClick={() => unschedule(t.id)}><X size={11} /></button>
+                                  </div>
+                                ))}
+                                {!full && (
+                                  <button className="ld-slot-more" aria-label={`Add another task to ${p.label} on ${d.dow}`} onClick={() => setSlotPicker({ date: d.iso, period: p.id })}>
+                                    <Plus size={11} /> add
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <button className="ld-slot-add" aria-label={`Plan ${p.label} on ${d.dow}`} onClick={() => setSlotPicker({ date: d.iso, period: p.id })}>
+                                <Plus size={14} />
+                              </button>
+                            )}
+
+                            {slotPicker && slotPicker.date === d.iso && slotPicker.period === p.id && (
+                              <div className="ld-pop ld-slot-pop" onClick={(e) => e.stopPropagation()}>
+                                <div className="ld-pop-h">{p.label} · {d.dow} {d.num}</div>
+                                {schedulable.length === 0 ? (
+                                  <div className="ld-pop-empty">No unscheduled tasks. Add one from the board.</div>
+                                ) : (
+                                  <div className="ld-pop-scroll">
+                                    {schedulable.map((s) => (
+                                      <button key={s.id} className="ld-pop-i" onClick={() => scheduleTask(s.id, d.iso, p.id)}>
+                                        <VisionDot color={visionById(s.visionId)?.color} />
+                                        <span className="ld-pop-i-t">{s.title}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+
+              <p className="ld-week-note">Times are a guide, not a deadline — a slot is a win the moment its tasks are done, whatever the clock says. One task per slot works best (up to three if things cluster), and empty slots are perfectly fine.</p>
+            </section>
+          )}
+
+          {view === "archive" && (
             <section className="ld-archive">
               <div className="ld-arch-head">
                 <h2 className="ld-arch-title">Progress by vision</h2>
@@ -650,7 +952,7 @@ export default function Beacon() {
         </main>
       </div>
 
-      {openMenu && <div className="ld-backdrop" onClick={() => setOpenMenu(null)} />}
+      {(openMenu || slotPicker) && <div className="ld-backdrop" onClick={() => { setOpenMenu(null); setSlotPicker(null); }} />}
     </div>
   );
 }
@@ -883,6 +1185,125 @@ const CSS = `
 .ld-welcome-row{display:flex; gap:8px; width:100%; max-width:360px; margin-top:4px;}
 .ld-welcome-sample{font-size:12px; color:var(--ink-faint); padding:6px 10px; border-radius:8px;}
 .ld-welcome-sample:hover{color:var(--accent); background:var(--panel-2);}
+/* week planner */
+.ld-week{flex:1; min-height:0; display:flex; flex-direction:column; gap:12px;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px;}
+.ld-week-bar{display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;}
+.ld-week-nav{display:flex; align-items:center; gap:6px;}
+.ld-wk-btn{width:28px; height:28px; border-radius:8px; display:grid; place-items:center;
+  color:var(--ink-soft); border:1px solid var(--line-2);}
+.ld-wk-btn:hover{background:var(--panel-2); color:var(--ink);}
+.ld-week-label{font-weight:700; font-size:14.5px; letter-spacing:-.01em; min-width:112px; text-align:center;}
+.ld-wk-today{font-size:11.5px; color:var(--ink-soft); padding:5px 10px; border-radius:7px;
+  border:1px solid var(--line-2); margin-left:4px;}
+.ld-wk-today:hover{border-color:var(--ink); color:var(--ink);}
+.ld-week-right{display:flex; align-items:center; gap:10px;}
+.ld-week-score{font-family:var(--mono); font-size:11px; letter-spacing:.06em; color:var(--ink-soft);
+  background:var(--panel-2); border:1px solid var(--line); padding:5px 10px; border-radius:999px;}
+.ld-wk-toggle{font-size:11.5px; color:var(--ink-faint); padding:5px 10px; border-radius:7px; border:1px solid var(--line-2);}
+.ld-wk-toggle:hover{color:var(--ink); border-color:var(--ink);}
+.ld-wk-toggle.on{color:var(--accent); border-color:var(--accent);}
+
+.ld-grid-wrap{flex:1; min-height:0; overflow:auto;}
+.ld-grid{display:grid; grid-template-columns:76px repeat(7, minmax(126px, 1fr)); gap:6px; min-width:820px;}
+.ld-gcell{border-radius:9px;}
+.ld-gcorner{background:transparent;}
+.ld-ghead{display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; padding:7px 0;
+  background:var(--panel-2); border:1px solid var(--line);}
+.ld-ghead-dow{font-family:var(--mono); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-faint);}
+.ld-ghead-num{font-size:15px; font-weight:700; letter-spacing:-.01em;}
+.ld-ghead.is-today{background:var(--ink); border-color:var(--ink);}
+.ld-ghead.is-today .ld-ghead-dow{color:rgba(255,255,255,.72);}
+.ld-ghead.is-today .ld-ghead-num{color:#fff;}
+.ld-grow-label{display:flex; align-items:center; justify-content:flex-end; padding-right:9px;
+  font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint);}
+.ld-slot{position:relative; border:1px dashed var(--line-2); background:var(--panel-2);
+  display:flex; align-items:stretch; padding:5px; transition:border-color .15s, background .15s;}
+.ld-slot.is-today{background:#F0F4F8;}
+.ld-slot.has-task{border-style:solid; border-color:var(--line); background:var(--panel);}
+.ld-slot.is-done{background:var(--q2-tint); border-color:#CFE7E1;}
+.ld-slot.is-over{border-color:var(--accent); border-style:solid; background:var(--q2-tint);}
+.ld-slot.is-dim{opacity:.3;}
+.ld-slot-add{width:100%; display:grid; place-items:center; border-radius:7px; color:var(--line-2);}
+.ld-slot:hover .ld-slot-add{color:var(--ink-faint); background:rgba(255,255,255,.6);}
+.ld-slot-task{display:flex; align-items:flex-start; gap:5px; width:100%; min-width:0;}
+.ld-slot-check{flex:none; color:var(--ink-faint); padding:1px;}
+.ld-slot-check:hover{color:var(--accent);}
+.ld-slot.is-done .ld-slot-check{color:var(--q2);}
+.ld-slot-body{flex:1; min-width:0; display:flex; align-items:flex-start; gap:5px; padding-top:2px;}
+.ld-slot-title{font-size:12px; line-height:1.32; overflow:hidden; display:-webkit-box;
+  -webkit-line-clamp:3; -webkit-box-orient:vertical;}
+.ld-slot.is-done .ld-slot-title{text-decoration:line-through; color:var(--ink-faint);}
+.ld-slot-x{flex:none; color:var(--ink-faint); opacity:0; padding:1px; border-radius:5px; transition:opacity .15s;}
+.ld-slot:hover .ld-slot-x{opacity:1;}
+.ld-slot-x:hover{color:var(--q1); background:var(--q1-tint);}
+.ld-slot-pop{left:0; right:auto; min-width:210px;}
+.ld-pop-scroll{max-height:220px; overflow:auto;}
+.ld-pop-i-t{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.ld-pop-empty{font-size:12px; color:var(--ink-faint); padding:6px 8px 8px; max-width:190px; line-height:1.4;}
+.ld-pop-sep{height:1px; background:var(--line); margin:5px 4px;}
+.ld-slotchip{display:inline-flex; align-items:center; gap:4px; flex:none; font-family:var(--mono);
+  font-size:9.5px; letter-spacing:.03em; padding:3px 6px; border-radius:6px; white-space:nowrap;
+  color:var(--ink-soft); background:var(--panel-2); border:1px solid var(--line);}
+.ld-week-note{font-size:11.5px; color:var(--ink-faint); margin:0; line-height:1.5;}
+
+@media (max-width:880px){
+  .ld-week{padding:12px;}
+  .ld-grid{min-width:700px; grid-template-columns:60px repeat(7, minmax(92px, 1fr));}
+}
+/* momentum banner */
+.ld-mo{display:flex; align-items:center; gap:11px; padding:10px 13px; border-radius:11px;
+  border:1px solid var(--line); background:var(--panel-2);}
+.ld-mo-icon{display:grid; place-items:center; width:30px; height:30px; border-radius:9px; flex:none;
+  background:var(--panel); border:1px solid var(--line); color:var(--ink-soft);}
+.ld-mo-text{display:flex; flex-direction:column; gap:1px; min-width:0; flex:1;}
+.ld-mo-label{font-size:13.5px; font-weight:700; letter-spacing:-.01em;}
+.ld-mo-note{font-size:11.5px; color:var(--ink-soft);}
+.ld-mo-meter{flex:none; width:96px; height:6px; border-radius:999px; background:var(--line); overflow:hidden;}
+.ld-mo-fill{display:block; height:100%; border-radius:999px; background:var(--ink-faint);}
+.ld-mo.tone-peak{background:#FFF3E8; border-color:#F3D3B4;}
+.ld-mo.tone-peak .ld-mo-icon{color:#C2620E; border-color:#F3D3B4;}
+.ld-mo.tone-peak .ld-mo-fill{background:#E07B1F;}
+.ld-mo.tone-high{background:var(--q2-tint); border-color:#CFE7E1;}
+.ld-mo.tone-high .ld-mo-icon{color:var(--q2); border-color:#CFE7E1;}
+.ld-mo.tone-high .ld-mo-fill{background:var(--q2);}
+.ld-mo.tone-mid .ld-mo-icon{color:var(--q2);}
+.ld-mo.tone-mid .ld-mo-fill{background:var(--q2);}
+
+/* multiple tasks in a slot */
+.ld-slot-stack{display:flex; flex-direction:column; gap:3px; width:100%; min-width:0;}
+.ld-slot-task{display:flex; align-items:flex-start; gap:4px; width:100%; min-width:0;}
+.ld-slot-task:not(.is-anchor) .ld-slot-title{font-size:11px; color:var(--ink-soft);}
+.ld-slot-task:not(.is-anchor){padding-left:2px;}
+.ld-slot-task.is-done .ld-slot-check{color:var(--q2);}
+.ld-slot-task.is-done .ld-slot-title{text-decoration:line-through; color:var(--ink-faint);}
+.ld-slot-more{display:inline-flex; align-items:center; gap:3px; align-self:flex-start;
+  font-family:var(--mono); font-size:9px; letter-spacing:.08em; text-transform:uppercase;
+  color:var(--line-2); padding:2px 4px; border-radius:5px;}
+.ld-slot:hover .ld-slot-more{color:var(--ink-faint);}
+.ld-slot-more:hover{background:rgba(255,255,255,.8); color:var(--accent) !important;}
+.ld-slot.is-part{border-color:#CFE7E1; background:linear-gradient(180deg,var(--q2-tint) 0 3px,var(--panel) 3px);}
+/* time ranges + live slot */
+.ld-grow-label{flex-direction:column; align-items:flex-end; justify-content:center; gap:1px;}
+.ld-grow-name{font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint);}
+.ld-grow-time{font-family:var(--mono); font-size:9px; letter-spacing:.04em; color:var(--line-2);}
+.ld-grow-label.is-live .ld-grow-name{color:var(--accent);}
+.ld-grow-label.is-live .ld-grow-time{color:var(--accent); opacity:.75;}
+.ld-slot.is-live{border-color:var(--accent); border-style:solid; box-shadow:0 0 0 1px var(--accent) inset;}
+.ld-now-badge{position:absolute; top:-7px; left:7px; z-index:2; font-family:var(--mono); font-size:8px;
+  letter-spacing:.14em; color:#fff; background:var(--accent); padding:2px 5px; border-radius:4px;}
+
+.ld-livebar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:9px 13px;
+  border:1px solid #CFE7E1; background:var(--q2-tint); border-radius:11px;}
+.ld-live-tag{display:inline-flex; align-items:center; gap:5px; flex:none; font-family:var(--mono);
+  font-size:9.5px; letter-spacing:.14em; color:#fff; background:var(--q2); padding:4px 8px; border-radius:6px;}
+.ld-live-period{font-size:12.5px; font-weight:700; letter-spacing:-.01em; flex:none;}
+.ld-live-tasks{display:flex; flex-wrap:wrap; gap:6px; min-width:0;}
+.ld-live-task{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--ink);
+  background:var(--panel); border:1px solid #CFE7E1; padding:4px 10px; border-radius:999px;}
+.ld-live-task:hover{border-color:var(--q2);}
+.ld-live-task.is-done{color:var(--ink-faint); text-decoration:line-through;}
+.ld-live-empty{font-size:12px; color:var(--ink-soft);}
 @media (prefers-reduced-motion:reduce){
   .beacon *{transition:none !important; animation:none !important;}
 }
